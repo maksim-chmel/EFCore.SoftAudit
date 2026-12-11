@@ -3,6 +3,8 @@
 [![CI](https://github.com/maksim-chmel/EFCore.SoftAudit/actions/workflows/ci.yml/badge.svg)](https://github.com/maksim-chmel/EFCore.SoftAudit/actions/workflows/ci.yml)
 [![NuGet](https://img.shields.io/nuget/v/EFCore.SoftAudit.svg)](https://www.nuget.org/packages/EFCore.SoftAudit)
 
+**Website:** https://maksim-chmel.github.io/EFCore.SoftAudit/
+
 A lightweight extension for [Entity Framework Core](https://learn.microsoft.com/en-us/ef/core/) that adds **audit fields** and **soft delete** with minimal setup.
 
 Implement two marker interfaces on your entities, then either inherit from `AuditableDbContext` or plug the interceptor into any existing `DbContext` (including `IdentityDbContext`).

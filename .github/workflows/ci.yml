@@ -50,7 +50,9 @@ jobs:
           path: artifacts/*
 
   publish:
-    # Push a tag like v1.3.0 to publish. Requires the NUGET_API_KEY repository secret.
+    # Push a tag like v1.3.0 to publish. Requires the NUGET_API_KEY repository secret
+    # (nuget.org API key with "Push new packages and package versions", glob EFCore.SoftAudit*).
+    # nuget.org keys expire after at most 30 days: create a new one and update the secret before releasing.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest

@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EFCore.SoftAudit — soft delete and audit fields for EF Core</title>
+<meta name="description" content="Soft delete and automatic audit fields for Entity Framework Core. Remove() becomes an UPDATE, deleted rows disappear from queries, and every row knows who created, changed and deleted it.">
+<meta property="og:title" content="EFCore.SoftAudit">
+<meta property="og:description" content="Soft delete and automatic audit fields for Entity Framework Core 8 and 10.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231B2A3A'/%3E%3Cpath d='M7 16h18' stroke='%23D1343F' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/familjen-grotesk-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  /* Fonts are self-hosted (SIL OFL, see fonts/): no requests to third-party CDNs. */
+  @font-face { font-family: "Familjen Grotesk"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/familjen-grotesk-latin-400-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Familjen Grotesk"; font-weight: 600; font-style: normal; font-display: swap; src: url("fonts/familjen-grotesk-latin-600-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Familjen Grotesk"; font-weight: 700; font-style: normal; font-display: swap; src: url("fonts/familjen-grotesk-latin-700-normal.woff2") format("woff2"); }
+  @font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }
+  @font-face { font-family: "IBM Plex Mono"; font-weight: 500; font-style: normal; font-display: swap; src: url("fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); }
+
+  :root {
+    --paper: #EDF0F3;
+    --sheet: #F8F9FB;
+    --ink: #1B2A3A;
+    --ink-soft: #52616F;
+    --rule: #C7D0D9;
+    --strike: #D1343F;
+    --link: #2F48C4;
+    --code-bg: #1B2A3A;
+    --code-ink: #E4E9EF;
+    --code-dim: #8796A6;
+    --code-key: #9DB4FF;
+    --code-str: #B8E0C2;
+
+    --sans: "Familjen Grotesk", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+    --measure: 68ch;
+    --wide: 72rem;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 400 1.0625rem/1.6 var(--sans);
+    font-feature-settings: "ss01";
+  }
+
+  a { color: var(--link); text-underline-offset: 0.18em; text-decoration-thickness: 1px; }
+  a:hover { text-decoration-thickness: 2px; }
+
+  :focus-visible { outline: 2px solid var(--link); outline-offset: 3px; border-radius: 2px; }
+
+  .wrap { max-width: var(--wide); margin: 0 auto; padding: 0 1.5rem; }
+
+  /* Header */
+  .top {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 1rem;
+    padding-block: 1.5rem;
+  }
+  .wordmark { font-weight: 700; font-size: 1.0625rem; color: var(--ink); text-decoration: none; letter-spacing: -0.01em; }
+  .top nav { display: flex; gap: 1.5rem; font-size: 0.9375rem; }
+  .top nav a { color: var(--ink-soft); text-decoration: none; }
+  .top nav a:hover { color: var(--ink); }
+
+  /* Hero */
+  .hero {
+    display: grid; gap: 3rem;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    align-items: center;
+    padding-block: 4.5rem 5rem;
+  }
+  h1 {
+    font-size: clamp(2.5rem, 5.2vw, 4.25rem);
+    line-height: 1.02;
+    letter-spacing: -0.035em;
+    font-weight: 700;
+    margin: 0 0 1.5rem;
+    max-width: 12ch;
+  }
+  h1 code { font: inherit; }
+  .lede { font-size: 1.25rem; line-height: 1.5; color: var(--ink-soft); max-width: 34ch; margin: 0 0 2rem; }
+
+  .install {
+    display: inline-flex; align-items: stretch;
+    background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px;
+    font: 400 0.9375rem/1 var(--mono);
+    max-width: 100%;
+  }
+  .install code { padding: 0.9rem 1rem; white-space: nowrap; overflow-x: auto; }
+  .install code::before { content: "$ "; color: var(--ink-soft); }
+  .copy {
+    font: 500 0.875rem/1 var(--sans); color: var(--ink);
+    background: none; border: 0; border-left: 1px solid var(--rule);
+    padding: 0 1rem; cursor: pointer; border-radius: 0 8px 8px 0;
+  }
+  .copy:hover { background: var(--paper); }
+
+  /* The SQL ledger: the one animated moment on the page */
+  .ledger {
+    margin: 0; min-width: 0; overflow-x: auto;
+    background: var(--code-bg); color: var(--code-ink);
+    border-radius: 12px; padding: 1.75rem 1.75rem 1.5rem;
+    font: 400 0.9375rem/1.65 var(--mono);
+    box-shadow: 0 30px 60px -30px rgba(27, 42, 58, 0.45);
+  }
+  .ledger .call { color: var(--code-dim); margin: 0 0 1.25rem; }
+  .ledger .call b { color: var(--code-ink); font-weight: 500; }
+  .sql { margin: 0; white-space: pre; }
+  .sql + .sql { margin-top: 1rem; }
+  .kw { color: var(--code-key); }
+  .str { color: var(--code-str); }
+
+  .was { position: relative; display: inline-block; color: var(--code-dim); }
+  .was .kw { color: inherit; }
+  .was::after {
+    content: ""; position: absolute; left: -0.2em; right: -0.2em; top: 52%;
+    height: 2px; background: var(--strike);
+    transform-origin: left; transform: scaleX(1);
+  }
+  .now { display: block; }
+  .ledger .note {
+    margin: 1.5rem 0 0; padding-top: 1rem; border-top: 1px solid rgba(228, 233, 239, 0.14);
+    font: 400 0.875rem/1.5 var(--sans); color: var(--code-dim);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .js .was { animation: dim 0.4s ease 0.6s both; }
+    .js .was::after { animation: strike 0.55s cubic-bezier(.6,0,.3,1) 0.6s both; }
+    .js .now { animation: arrive 0.6s ease 1.25s both; }
+    @keyframes dim { from { color: var(--code-ink); } }
+    @keyframes strike { from { transform: scaleX(0); } }
+    @keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
+  }
+
+  /* Sections */
+  section { padding: 4.5rem 0; border-top: 1px solid var(--rule); }
+  h2 { font-size: 2rem; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 1rem; font-weight: 700; }
+  h3 { font-size: 1.1875rem; line-height: 1.3; margin: 0 0 0.5rem; font-weight: 600; }
+  .intro { max-width: var(--measure); color: var(--ink-soft); margin: 0 0 2.5rem; }
+  p { margin: 0 0 1rem; }
+
+  /* What happens table */
+  .events { width: 100%; border-collapse: collapse; font-size: 1rem; }
+  .events th, .events td { text-align: left; vertical-align: top; padding: 1rem 1.5rem 1rem 0; border-bottom: 1px solid var(--rule); }
+  .events thead th { font-weight: 600; font-size: 0.875rem; color: var(--ink-soft); padding-top: 0; }
+  .events tbody th { font: 500 0.9375rem/1.6 var(--mono); white-space: nowrap; width: 14rem; }
+  .events td:last-child { color: var(--ink-soft); }
+  .events code { font: 400 0.875rem var(--mono); }
+
+  /* Code */
+  pre.code {
+    background: var(--code-bg); color: var(--code-ink);
+    border-radius: 10px; padding: 1.25rem 1.5rem; margin: 0;
+    font: 400 0.875rem/1.65 var(--mono);
+    overflow-x: auto; tab-size: 4;
+  }
+  .c { color: var(--code-dim); }
+  :not(pre) > code { font: 400 0.9em var(--mono); background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; padding: 0.05em 0.35em; }
+
+  .paths { display: grid; gap: 2.5rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .paths p { color: var(--ink-soft); max-width: 46ch; }
+  .paths pre + pre { margin-top: 0.75rem; }
+
+  .pair { display: grid; gap: 2.5rem; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); align-items: start; }
+  .pair + .pair { margin-top: 3.5rem; }
+  .pair p { color: var(--ink-soft); max-width: 44ch; }
+
+  /* Compatibility */
+  .versions { display: grid; gap: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--rule); border-radius: 10px; background: var(--sheet); margin-bottom: 2rem; }
+  .versions div { padding: 1.25rem 1.5rem; }
+  .versions div + div { border-left: 1px solid var(--rule); }
+  .versions dt { font-weight: 600; margin-bottom: 0.25rem; }
+  .versions dd { margin: 0; color: var(--ink-soft); font-size: 0.9375rem; }
+
+  .limits { max-width: var(--measure); padding-left: 1.25rem; margin: 0; color: var(--ink-soft); }
+  .limits li { margin-bottom: 0.75rem; padding-left: 0.25rem; }
+  .limits strong { color: var(--ink); font-weight: 600; }
+
+  footer { border-top: 1px solid var(--rule); padding: 2rem 0 3rem; color: var(--ink-soft); font-size: 0.9375rem; }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; }
+
+  @media (max-width: 860px) {
+    .hero, .paths, .pair { grid-template-columns: minmax(0, 1fr); }
+    .hero { padding-block: 2.5rem 3.5rem; gap: 2.5rem; }
+    section { padding: 3.5rem 0; }
+    .versions { grid-template-columns: minmax(0, 1fr); }
+    .versions div + div { border-left: 0; border-top: 1px solid var(--rule); }
+    .events tbody th { width: auto; white-space: normal; }
+    .events, .events tbody, .events tr, .events th, .events td { display: block; }
+    .events thead { display: none; }
+    .events tr { border-bottom: 1px solid var(--rule); padding: 1rem 0; }
+    .events th, .events td { border: 0; padding: 0.15rem 0; }
+  }
+  @media (max-width: 520px) {
+    .top nav { gap: 1rem; }
+    .ledger { padding: 1.25rem; font-size: 0.8125rem; }
+    .install { display: flex; font-size: 0.8125rem; }
+    .install code { padding-inline: 0.75rem; }
+    .copy { padding: 0 0.75rem; }
+  }
+</style>
+</head>
+<body>
+<script>document.documentElement.classList.add("js")</script>
+
+<header class="wrap top">
+  <a class="wordmark" href="./">EFCore.SoftAudit</a>
+  <nav aria-label="Project links">
+    <a href="#setup">Setup</a>
+    <a href="https://www.nuget.org/packages/EFCore.SoftAudit">NuGet</a>
+    <a href="https://github.com/maksim-chmel/EFCore.SoftAudit">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <div>
+      <h1>Remove() keeps the row.</h1>
+      <p class="lede">Soft delete and audit fields for Entity Framework Core. Deleted rows stay in the table and drop out of your queries, and every row records who created, changed and deleted it.</p>
+      <div class="install">
+        <code id="install-cmd">dotnet add package EFCore.SoftAudit</code>
+        <button class="copy" type="button" data-copy="install-cmd">Copy</button>
+      </div>
+    </div>
+
+    <figure class="ledger" aria-label="What SaveChanges sends to the database after Remove()">
+      <p class="call sql">db.Orders.Remove(order);
+<b>await</b> db.SaveChangesAsync();</p>
+      <p class="sql"><span class="was"><span class="kw">DELETE FROM</span> "Orders" <span class="kw">WHERE</span> "Id" = 42;</span></p>
+      <p class="sql now"><span class="kw">UPDATE</span> "Orders"
+<span class="kw">SET</span>    "IsDeleted" = 1,
+       "DeletedAt" = <span class="str">'2026-12-11 19:40'</span>,
+       "DeletedBy" = <span class="str">'user-17'</span>
+<span class="kw">WHERE</span>  "Id" = 42;</p>
+      <figcaption class="note">Only the three soft-delete columns are written, so a change another request made to the same row a moment earlier is kept.</figcaption>
+    </figure>
+  </div>
+
+  <section aria-labelledby="what">
+    <div class="wrap">
+      <h2 id="what">What happens on SaveChanges</h2>
+      <p class="intro">Mark an entity with <code>IAuditable</code>, <code>ISoftDeletable</code> or both. Your code keeps calling the usual EF Core methods.</p>
+
+      <table class="events">
+        <thead>
+          <tr><th scope="col">You call</th><th scope="col">The library</th><th scope="col">Good to know</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Add()</th>
+            <td>Sets <code>CreatedAt</code> and <code>CreatedBy</code>.</td>
+            <td>Times are UTC. The user comes from the current request’s claims, or from your own provider.</td>
+          </tr>
+          <tr>
+            <th scope="row">Update()</th>
+            <td>Sets <code>UpdatedAt</code> and <code>UpdatedBy</code>.</td>
+            <td>An entity built from a DTO won’t blank out the stored <code>CreatedAt</code>.</td>
+          </tr>
+          <tr>
+            <th scope="row">Remove()</th>
+            <td>Sets <code>IsDeleted</code>, <code>DeletedAt</code>, <code>DeletedBy</code> instead of deleting.</td>
+            <td>Owned types (<code>OwnsOne</code>, <code>OwnsMany</code>) keep their data.</td>
+          </tr>
+          <tr>
+            <th scope="row">Any query</th>
+            <td>Leaves out soft-deleted rows.</td>
+            <td>Works across inheritance hierarchies and alongside your own filters, such as a tenant filter.</td>
+          </tr>
+          <tr>
+            <th scope="row">Restore()</th>
+            <td>Clears the soft-delete fields.</td>
+            <td>Touches only that entity, not the objects it references.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="setup" aria-labelledby="setup-title">
+    <div class="wrap">
+      <h2 id="setup-title">Setup</h2>
+      <p class="intro">Add the interfaces to your entities, then pick the option that fits your context.</p>
+
+      <pre class="code" style="margin-bottom:3rem"><code><span class="kw">public class</span> Order : IAuditable, ISoftDeletable
+{
+    <span class="kw">public int</span> Id { <span class="kw">get</span>; <span class="kw">set</span>; }
+    <span class="kw">public string</span> Name { <span class="kw">get</span>; <span class="kw">set</span>; } = <span class="str">""</span>;
+
+    <span class="kw">public</span> DateTime CreatedAt { <span class="kw">get</span>; <span class="kw">set</span>; }
+    <span class="kw">public</span> DateTime? UpdatedAt { <span class="kw">get</span>; <span class="kw">set</span>; }
+    <span class="kw">public string</span>? CreatedBy { <span class="kw">get</span>; <span class="kw">set</span>; }
+    <span class="kw">public string</span>? UpdatedBy { <span class="kw">get</span>; <span class="kw">set</span>; }
+
+    <span class="kw">public bool</span> IsDeleted { <span class="kw">get</span>; <span class="kw">set</span>; }
+    <span class="kw">public</span> DateTime? DeletedAt { <span class="kw">get</span>; <span class="kw">set</span>; }
+    <span class="kw">public string</span>? DeletedBy { <span class="kw">get</span>; <span class="kw">set</span>; }
+}</code></pre>
+
+      <div class="paths">
+        <div>
+          <h3>Inherit from AuditableDbContext</h3>
+          <p>The shortest path for a new context. <code>AddSoftAudit</code> registers the context and reads the user id from the request.</p>
+          <pre class="code"><code><span class="kw">public class</span> AppDbContext(
+    DbContextOptions&lt;AppDbContext&gt; options,
+    ICurrentUserProvider? user,
+    ITimeProvider? time)
+    : AuditableDbContext(options, user, time)
+{
+    <span class="kw">public</span> DbSet&lt;Order&gt; Orders =&gt; Set&lt;Order&gt;();
+}</code></pre>
+          <pre class="code"><code>builder.Services.AddSoftAudit&lt;AppDbContext&gt;(o =&gt;
+    o.UseNpgsql(connectionString));</code></pre>
+        </div>
+        <div>
+          <h3>Keep your own base class</h3>
+          <p>For <code>IdentityDbContext</code> or any context that already inherits from something else.</p>
+          <pre class="code"><code><span class="kw">protected override void</span> ConfigureConventions(
+    ModelConfigurationBuilder builder)
+    =&gt; builder.AddSoftDeleteQueryFilters();</code></pre>
+          <pre class="code"><code>builder.Services.AddSoftAuditServices();
+builder.Services.AddDbContext&lt;AppDbContext&gt;((sp, o) =&gt; o
+    .UseNpgsql(connectionString)
+    .UseSoftAudit(sp));</code></pre>
+          <p style="margin-top:1rem">No ASP.NET Core? Reference <code>EFCore.SoftAudit.Core</code> and register your own <code>ICurrentUserProvider</code>.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="deleted">
+    <div class="wrap">
+      <h2 id="deleted">Working with deleted rows</h2>
+      <p class="intro">Deleted rows are hidden by default. Ask for them explicitly when you need them.</p>
+
+      <div class="pair">
+        <div>
+          <h3>Query</h3>
+          <p><code>WithDeleted()</code> returns everything, <code>OnlyDeleted()</code> returns only the deleted rows. Both turn off all query filters for that query; on EF Core 10 you can turn off just the soft-delete one.</p>
+        </div>
+        <pre class="code"><code><span class="kw">var</span> all     = <span class="kw">await</span> db.Orders.WithDeleted().ToListAsync();
+<span class="kw">var</span> deleted = <span class="kw">await</span> db.Orders.OnlyDeleted().ToListAsync();
+
+<span class="c">// EF Core 10: keep the tenant filter, include deleted rows</span>
+<span class="kw">var</span> mine = <span class="kw">await</span> db.Orders
+    .IgnoreQueryFilters([SoftAuditDefaults.SoftDeleteFilterName])
+    .ToListAsync();</code></pre>
+      </div>
+
+      <div class="pair">
+        <div>
+          <h3>Restore</h3>
+          <p>Works on any <code>DbContext</code>. If the entity is also <code>IAuditable</code>, the restore is stamped as an update.</p>
+        </div>
+        <pre class="code"><code><span class="kw">var</span> order = <span class="kw">await</span> db.Orders.OnlyDeleted().FirstAsync(o =&gt; o.Id == id);
+db.Restore(order);
+<span class="kw">await</span> db.SaveChangesAsync();</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="compat">
+    <div class="wrap">
+      <h2 id="compat">Versions</h2>
+      <dl class="versions">
+        <div><dt>.NET 8</dt><dd>EF Core 8.0.10 or later</dd></div>
+        <div><dt>.NET 10</dt><dd>EF Core 10, API-compatible with EF Core 11</dd></div>
+        <div><dt>Upgrading from 1.2</dt><dd>No code changes. The public API is checked against 1.2.0 on every build.</dd></div>
+      </dl>
+
+      <h3>Know before you ship</h3>
+      <ul class="limits">
+        <li><strong><code>ExecuteDelete()</code> and <code>ExecuteUpdate()</code></strong> skip <code>SaveChanges</code>, so they hard-delete and don’t set audit fields.</li>
+        <li><strong>Cascade delete:</strong> loaded dependents that aren’t <code>ISoftDeletable</code> are hard-deleted while their parent stays. Make them soft-deletable or change the delete behavior.</li>
+        <li><strong><code>FindAsync</code></strong> can return a soft-deleted entity that the context is already tracking. Use <code>FirstOrDefaultAsync</code> to load by id.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>MIT licensed. Made by <a href="https://github.com/maksim-chmel">Maksym Chmel</a>.</span>
+    <span><a href="https://github.com/maksim-chmel/EFCore.SoftAudit/blob/main/CHANGELOG.md">Changelog</a></span>
+  </div>
+</footer>
+
+<script>
+  document.querySelectorAll("[data-copy]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var text = document.getElementById(button.dataset.copy).textContent;
+      var done = function () {
+        button.textContent = "Copied";
+        setTimeout(function () { button.textContent = "Copy"; }, 1600);
+      };
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(done, function () { button.textContent = "Select and copy"; });
+      } else {
+        button.textContent = "Select and copy";
+      }
+    });
+  });
+</script>
+</body>
+</html>
