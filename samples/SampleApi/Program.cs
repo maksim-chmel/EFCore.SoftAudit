@@ -6,8 +6,7 @@ using SampleApi.DTO;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddOpenApi();
 builder.Services.AddSoftAudit<AppDbContext>(options =>
     options.UseSqlite("Data Source=sample.db"));
 
@@ -15,8 +14,7 @@ var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
 {
-    app.UseSwagger();
-    app.UseSwaggerUI();
+    app.MapOpenApi();
 }
 
 app.UseHttpsRedirection();
@@ -47,5 +45,15 @@ app.MapDelete("/orders/{id}", async (AppDbContext db , int id) =>
   return Results.NoContent();
   
     
+});
+app.MapGet("/orders/deleted", async (AppDbContext db) =>
+    Results.Ok(await db.Orders.OnlyDeleted().ToListAsync()));
+app.MapPost("/orders/{id}/restore", async (AppDbContext db, int id) =>
+{
+    var order = await db.Orders.OnlyDeleted().FirstOrDefaultAsync(o => o.Id == id);
+    if (order == null) return Results.NotFound();
+    db.Restore(order);
+    await db.SaveChangesAsync();
+    return Results.Ok(order);
 });
 app.Run();

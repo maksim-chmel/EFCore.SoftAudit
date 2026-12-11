@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <PackageId>EFCore.SoftAudit</PackageId>
+    <Description>Automatic soft delete and audit fields for EF Core entities, with ASP.NET Core integration (AuditableDbContext, current user from HttpContext, AddSoftAudit).</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <!-- Fails the pack if the public API breaks compared with the published 1.2.0 package. -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>1.2.0</PackageValidationBaselineVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="EFCore.SoftAudit.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\EFCore.SoftAudit.Core\EFCore.SoftAudit.Core.csproj" />
+  </ItemGroup>
+
+</Project>

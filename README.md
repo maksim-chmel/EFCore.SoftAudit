@@ -1,65 +1,39 @@
 # EFCore.SoftAudit
 
 [![CI](https://github.com/maksim-chmel/EFCore.SoftAudit/actions/workflows/ci.yml/badge.svg)](https://github.com/maksim-chmel/EFCore.SoftAudit/actions/workflows/ci.yml)
+[![NuGet](https://img.shields.io/nuget/v/EFCore.SoftAudit.svg)](https://www.nuget.org/packages/EFCore.SoftAudit)
 
-A lightweight extension for [Entity Framework Core](https://learn.microsoft.com/en-us/ef/core/) that adds **audit fields** and **soft delete** support with minimal setup.
+A lightweight extension for [Entity Framework Core](https://learn.microsoft.com/en-us/ef/core/) that adds **audit fields** and **soft delete** with minimal setup.
 
-Instead of wiring up `SaveChanges` interceptors and global query filters by hand, inherit from `AuditableDbContext`, implement two marker interfaces on your entities, and register the context via `AddSoftAudit`.
+Implement two marker interfaces on your entities, then either inherit from `AuditableDbContext` or plug the interceptor into any existing `DbContext` (including `IdentityDbContext`).
 
 ## Features
 
 - **Automatic audit fields** on create and update (`CreatedAt`, `CreatedBy`, `UpdatedAt`, `UpdatedBy`)
-- **Soft delete** — `Remove()` sets `IsDeleted = true` instead of deleting the row
-- **Global query filter** — soft-deleted entities are excluded from queries by default
-- **Restore** — `Restore()` and `RestoreRange()` undo a soft delete and re-expose the entity to queries
-- **Fluent query extensions** — `WithDeleted()` and `OnlyDeleted()` on any `IQueryable<T> where T : ISoftDeletable`
-- **Pluggable user and time providers** via `ICurrentUserProvider` and `ITimeProvider`
-- **Configurable claim type** — `HttpCurrentUserProvider` reads any claim you choose (default: `ClaimTypes.NameIdentifier`)
-- **UTC timestamps** for all audit and delete fields
+- **Soft delete** — `Remove()` sets `IsDeleted = true` and issues an `UPDATE` of only the soft-delete columns instead of a `DELETE`
+- **Global query filter** — soft-deleted entities are hidden from queries, including in inheritance hierarchies (TPH/TPT/TPC)
+- **Works with your own query filters** — a filter you configure (e.g. multi-tenancy) is combined with the soft-delete filter, not replaced
+- **Owned types are kept** — `OwnsOne`/`OwnsMany` data survives a soft delete
+- **Restore** — `Restore()` / `RestoreRange()` undo a soft delete without touching related entities
+- **Query extensions** — `WithDeleted()` and `OnlyDeleted()`
+- **No base class required** — `UseSoftAudit()` interceptor + `AddSoftDeleteQueryFilters()` convention
+- **Pluggable user and time** via `ICurrentUserProvider` and `ITimeProvider` (backed by `System.TimeProvider`)
+- **.NET 8 and .NET 10** (EF Core 8.0.10+ and EF Core 10); the .NET 10 build is API-compatible with EF Core 11
 
-## Requirements
+## Packages
 
-- .NET 8.0
-- Entity Framework Core 8.0
-
-## Project structure
-
-```
-EFCore.SoftAudit/
-├── EFCore.SoftAudit.sln
-├── EFCore.SoftAudit.csproj          # Library
-├── AuditableDbContext.cs
-├── HttpCurrentUserProvider.cs
-├── SystemTimeProvider.cs
-├── ServiceCollectionExtensions.cs
-├── SoftAuditOptions.cs
-├── SoftDeleteQueryableExtensions.cs
-├── Interfaces/
-│   ├── IAuditable.cs
-│   ├── ISoftDeletable.cs
-│   ├── ICurrentUserProvider.cs
-│   └── ITimeProvider.cs
-├── samples/
-│   └── SampleApi/                   # Demo ASP.NET Core API
-└── tests/
-    └── EFCore.SoftAudit.Tests/      # Unit tests (xUnit)
-```
-
-## Quick start
-
-### 1. Install the package
+| Package | Use it when |
+|---|---|
+| [`EFCore.SoftAudit`](https://www.nuget.org/packages/EFCore.SoftAudit) | ASP.NET Core apps: `AuditableDbContext`, `AddSoftAudit()`, current user from `HttpContext`. Includes `EFCore.SoftAudit.Core`. |
+| [`EFCore.SoftAudit.Core`](https://www.nuget.org/packages/EFCore.SoftAudit.Core) | Workers, console apps, libraries — anything without ASP.NET Core. Interfaces, interceptor, query filters, restore. |
 
 ```bash
 dotnet add package EFCore.SoftAudit
 ```
 
-Or manually in your `.csproj`:
+## Quick start
 
-```xml
-<PackageReference Include="EFCore.SoftAudit" Version="1.2.0" />
-```
-
-### 2. Implement interfaces on your entity
+### 1. Implement the interfaces
 
 ```csharp
 using EFCore.SoftAudit.Interfaces;
@@ -68,7 +42,6 @@ public class Order : IAuditable, ISoftDeletable
 {
     public int Id { get; set; }
     public string? Name { get; set; }
-    public int Quantity { get; set; }
 
     // IAuditable
     public DateTime CreatedAt { get; set; }
@@ -83,9 +56,9 @@ public class Order : IAuditable, ISoftDeletable
 }
 ```
 
-You can implement either interface independently — an entity with only `ISoftDeletable` gets soft delete without audit fields; an entity with only `IAuditable` gets audit fields with normal (hard) delete.
+Either interface works on its own: an entity with only `ISoftDeletable` gets soft delete without audit fields; an entity with only `IAuditable` gets audit fields with a normal (hard) delete.
 
-### 3. Create a DbContext
+### 2a. Inherit from `AuditableDbContext`
 
 ```csharp
 using EFCore.SoftAudit;
@@ -102,126 +75,143 @@ public class AppDbContext(
 }
 ```
 
-### 4. Register in DI
-
 ```csharp
-using EFCore.SoftAudit;
-
-// Default — reads ClaimTypes.NameIdentifier from the current HTTP context
+// Program.cs — reads ClaimTypes.NameIdentifier from the current HTTP request
 builder.Services.AddSoftAudit<AppDbContext>(options =>
-    options.UseSqlite("Data Source=app.db"));
+    options.UseNpgsql(connectionString));
 
-// Custom claim type (e.g. "sub" for OAuth2 / OpenID Connect)
+// Or read another claim, e.g. "sub" for OpenID Connect
 builder.Services.AddSoftAudit<AppDbContext>(
-    options => options.UseSqlite("Data Source=app.db"),
+    options => options.UseNpgsql(connectionString),
     audit => audit.UserClaimType = "sub");
 ```
 
-`AddSoftAudit` registers:
+If you override `OnModelCreating` or `ConfigureConventions`, call the `base` method.
 
-- `IHttpContextAccessor`
-- `ICurrentUserProvider` → `HttpCurrentUserProvider`
-- `ITimeProvider` → `SystemTimeProvider`
-- your `DbContext`
-
-### Custom providers (console apps, tests, workers)
-
-Register your own implementations before `AddDbContext`:
+### 2b. Or keep your own base class (e.g. `IdentityDbContext`)
 
 ```csharp
-services.AddSingleton<ITimeProvider, FakeTimeProvider>();
-services.AddSingleton<ICurrentUserProvider, FakeUserProvider>();
-services.AddDbContext<AppDbContext>(options => ...);
+public class AppDbContext(DbContextOptions<AppDbContext> options)
+    : IdentityDbContext<AppUser>(options)
+{
+    public DbSet<Order> Orders => Set<Order>();
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+        => configurationBuilder.AddSoftDeleteQueryFilters();
+}
 ```
 
-Or pass `null` providers to `AuditableDbContext` — timestamps fall back to `DateTime.UtcNow`, user fields remain `null`.
+```csharp
+builder.Services.AddSoftAuditServices(); // IHttpContextAccessor, ICurrentUserProvider, ITimeProvider
+builder.Services.AddDbContext<AppDbContext>((sp, options) => options
+    .UseNpgsql(connectionString)
+    .UseSoftAudit(sp));
+```
+
+`AddSoftDeleteQueryFilters()` runs after `OnModelCreating`, so it doesn't matter where you configure your other filters. If you prefer, call `modelBuilder.ApplySoftDeleteQueryFilters()` at the end of `OnModelCreating` instead.
+
+### Without ASP.NET Core (workers, console apps, tests)
+
+Reference `EFCore.SoftAudit.Core` and provide the user yourself:
+
+```csharp
+services.AddSoftAuditCore();                                  // ITimeProvider
+services.AddSingleton<ICurrentUserProvider, SystemUserProvider>(); // your implementation
+services.AddDbContext<AppDbContext>((sp, o) => o.UseSqlite(cs).UseSoftAudit(sp));
+```
+
+Existing registrations always win: `AddSoftAudit*` only registers `ITimeProvider` and `ICurrentUserProvider` if you haven't. In tests, registering a `System.TimeProvider` (such as `FakeTimeProvider` from `Microsoft.Extensions.TimeProvider.Testing`) is enough — the default `ITimeProvider` uses it.
 
 ## How it works
 
 ### Audit fields (`IAuditable`)
 
-| Event   | Fields set                          |
-|---------|-------------------------------------|
-| Insert  | `CreatedAt`, `CreatedBy`            |
-| Update  | `UpdatedAt`, `UpdatedBy`            |
+| Event  | Fields set               |
+|--------|--------------------------|
+| Insert | `CreatedAt`, `CreatedBy` |
+| Update | `UpdatedAt`, `UpdatedBy` |
 
-`CreatedBy` / `UpdatedBy` come from `ICurrentUserProvider.GetCurrentUserId()`. In ASP.NET Core apps this is populated from the configured claim via `HttpCurrentUserProvider`.
+On update, an empty `CreatedAt`/`CreatedBy` (for example from a detached entity built from a DTO and passed to `Update()`) is not written, so the stored creation data is kept. Setting a non-empty value explicitly still updates it.
 
 ### Soft delete (`ISoftDeletable`)
 
-Calling `DbSet.Remove(entity)` does **not** issue a SQL `DELETE`. Instead, the entity is marked as modified with:
+`Remove(entity)` does **not** issue a SQL `DELETE`. Instead the entity gets `IsDeleted = true`, `DeletedAt = <UTC now>`, `DeletedBy = <current user>`, and the `UPDATE` writes only those columns (plus any property you changed before calling `Remove`). Owned entities stay as they are.
 
-- `IsDeleted = true`
-- `DeletedAt = <UTC now>`
-- `DeletedBy = <current user>`
-
-A global query filter (`IsDeleted == false`) is applied automatically to every entity that implements `ISoftDeletable`, so deleted rows are hidden from normal queries.
+A global query filter hides soft-deleted entities. It is applied on the root of each inheritance hierarchy; if only some derived types implement `ISoftDeletable`, only those are filtered. On EF Core 10 the filter is named `SoftAuditDefaults.SoftDeleteFilterName` when no other unnamed filter is configured on the entity.
 
 ### Querying soft-deleted entities
 
-Use the fluent extensions from `EFCore.SoftAudit`:
-
 ```csharp
-// Include deleted alongside active records
-var allOrders = await db.Orders.WithDeleted().ToListAsync();
-
-// Return only deleted records
-var deletedOrders = await db.Orders.OnlyDeleted().ToListAsync();
+var all = await db.Orders.WithDeleted().ToListAsync();     // active + deleted
+var deleted = await db.Orders.OnlyDeleted().ToListAsync(); // deleted only
 ```
 
-> **Note:** `WithDeleted()` calls `IgnoreQueryFilters()` internally, which removes **all** global query filters on the entity type — not just the soft-delete filter. If you have additional filters (e.g. multi-tenancy), they will also be bypassed.
+> **Note:** `WithDeleted()` and `OnlyDeleted()` call `IgnoreQueryFilters()`, which removes **all** query filters, including e.g. multi-tenancy filters. On EF Core 10 you can ignore only the soft-delete filter:
+>
+> ```csharp
+> db.Orders.IgnoreQueryFilters([SoftAuditDefaults.SoftDeleteFilterName])
+> ```
+>
+> This works with `AuditableDbContext` or `AddSoftDeleteQueryFilters()` when the entity has no other *unnamed* filter. If it has one, the two are combined into that unnamed filter, because EF Core does not allow mixing unnamed and named filters on one entity.
 
 ### Restoring soft-deleted entities
 
 ```csharp
-// Restore a single entity
 db.Restore(order);
-await db.SaveChangesAsync();
-
-// Restore multiple entities at once
 db.RestoreRange(orders);
 await db.SaveChangesAsync();
 ```
 
-After restore, `IsDeleted`, `DeletedAt`, and `DeletedBy` are cleared. If the entity also implements `IAuditable`, `UpdatedAt` and `UpdatedBy` are stamped on the next `SaveChanges`.
+Restore clears `IsDeleted`, `DeletedAt` and `DeletedBy` and marks only those columns as modified; related entities are not attached or changed. If the entity also implements `IAuditable`, `UpdatedAt`/`UpdatedBy` are stamped on save. `Restore` is available on any `DbContext`.
 
 Prefer `FirstOrDefaultAsync` over `FindAsync` when loading by id — `FindAsync` may return soft-deleted entities already tracked by the context.
 
 ## Limitations
 
-- `ExecuteDelete()` and `ExecuteUpdate()` bypass `SaveChanges` — soft delete does not apply
-- `UpdatedAt` is set on any `Modified` entity, even without business property changes
-- `CreatedAt` is always overwritten on insert
+- `ExecuteDelete()` and `ExecuteUpdate()` bypass `SaveChanges`, so soft delete and audit fields do not apply.
+- Cascade delete: when you remove a principal, EF marks its loaded dependents as deleted. Dependents that implement `ISoftDeletable` are soft-deleted too; dependents that don't are **hard-deleted**, even though the principal row stays. Make such dependents `ISoftDeletable` or change the delete behavior.
+- `UpdatedAt` is set on any `Modified` entity, even without business property changes.
+- `CreatedAt` is always set on insert, overwriting any value you assign.
+
+## Upgrading
+
+1.3.0 is backward compatible with 1.2.x: no code changes are needed, and the public API is checked against 1.2.0 on every build. See [CHANGELOG.md](CHANGELOG.md) for behavior fixes.
 
 ## Sample API
 
-The `samples/SampleApi` project is a minimal REST API demonstrating the library with SQLite.
+`samples/SampleApi` is a minimal API with SQLite:
 
 ```bash
-dotnet run --project samples/SampleApi/SampleApi.csproj
+dotnet run --project samples/SampleApi
 ```
 
-Swagger UI is available at `https://localhost:7009/swagger` in Development.
+| Method | Endpoint                | Description                 |
+|--------|-------------------------|-----------------------------|
+| POST   | `/orders`               | Create an order             |
+| GET    | `/orders`               | List active orders          |
+| DELETE | `/orders/{id}`          | Soft-delete an order        |
+| GET    | `/orders/deleted`       | List soft-deleted orders    |
+| POST   | `/orders/{id}/restore`  | Restore a soft-deleted order|
 
-| Method | Endpoint         | Description              |
-|--------|------------------|--------------------------|
-| POST   | `/orders`        | Create an order          |
-| GET    | `/orders`        | List active orders       |
-| DELETE | `/orders/{id}`   | Soft-delete an order     |
+The OpenAPI document is at `/openapi/v1.json` in Development.
 
-## Running tests
+## Development
+
+```
+EFCore.SoftAudit/
+├── src/
+│   ├── EFCore.SoftAudit.Core/   # interfaces, rules, interceptor, query filters (no ASP.NET Core)
+│   └── EFCore.SoftAudit/        # AuditableDbContext, HttpCurrentUserProvider, AddSoftAudit
+├── tests/EFCore.SoftAudit.Tests # xUnit, InMemory + SQLite, net8.0 and net10.0
+└── samples/SampleApi
+```
 
 ```bash
-dotnet test
+dotnet test     # requires the .NET 10 SDK and the .NET 8 runtime
+dotnet pack     # also validates the public API against the published 1.2.0 package
 ```
 
-Tests use an in-memory database and cover audit fields, soft delete, restore, sync/async `SaveChanges`, query extensions, and custom user/time providers.
-
-## Building the solution
-
-```bash
-dotnet build EFCore.SoftAudit.sln
-```
+Releases are published by CI when a `v*` tag is pushed.
 
 ## License
 
