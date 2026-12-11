@@ -21,3 +21,14 @@ Accept: application/json
 DELETE {{SampleApi_HostAddress}}/orders/1
 
 ###
+
+### List soft-deleted orders
+GET {{SampleApi_HostAddress}}/orders/deleted
+Accept: application/json
+
+###
+
+### Restore a soft-deleted order
+POST {{SampleApi_HostAddress}}/orders/1/restore
+
+###

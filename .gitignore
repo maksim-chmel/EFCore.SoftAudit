@@ -13,3 +13,6 @@ riderModule.iml
 
 # Local databases
 *.db
+
+# Build output
+artifacts/
